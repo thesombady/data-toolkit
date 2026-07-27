@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: take [options] SPEC [SPEC ...] [FILE]
+
+SPEC can be:
+  10       first 10 rows (1-10)
+  3-5      range of rows
+  END      last row
+  10-END   range from row 10 to the end
+
+Options:
+  -H, --header      always include the first row (header)
+  -h, --help        show this help
+EOF
+}
+
+header=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -H|--header) header=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    -*) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+
+if [[ $# -lt 1 ]]; then
+  usage >&2; exit 1
+fi
+
+is_spec() {
+  [[ "$1" =~ ^([0-9]+|END|([0-9]+|END)-([0-9]+|END))$ ]]
+}
+
+args=("$@")
+file="/dev/stdin"
+last="${args[$((${#args[@]}-1))]}"
+
+if [[ -e "$last" && ! $(is_spec "$last"; echo $?) -eq 0 ]]; then
+  file="$last"
+  unset 'args[${#args[@]}-1]'
+fi
+
+# Default to "2" if no specs were given
+if [[ ${#args[@]} -eq 0 ]]; then
+  args=(2)
+fi
+
+specs_csv="$(IFS=,; echo "${args[*]}")"
+
+awk -v header="$header" -v specs="$specs_csv" '
+BEGIN {
+    ns = split(specs, spec_array, ",")
+}
+
+# Slurp all lines into memory
+{
+    lines[++count] = $0
+}
+
+END {
+    # count is now our "Total NR"
+    if (header && count >= 1) {
+        print lines[1]
+    }
+
+    for (i = 1; i <= ns; i++) {
+        s = spec_array[i]
+        
+        if (s ~ /-/) {
+            split(s, range, "-")
+            r1 = (range[1] == "END" ? count : range[1] + 0)
+            r2 = (range[2] == "END" ? count : range[2] + 0)
+            
+            start = r1
+            stop  = r2
+        } else if (s == "END") {
+            start = count
+            stop  = count
+        } else {
+            # "10" becomes "1-10"
+            start = 1
+            stop  = s + 0
+        }
+
+        if (start <= stop) {
+            for (j = start; j <= stop; j++) {
+                if (j >= 1 && j <= count) {
+                    if (!(header && j == 1)) print lines[j]
+                }
+            }
+        } else {
+            for (j = start; j >= stop; j--) {
+                if (j >= 1 && j <= count) {
+                    if (!(header && j == 1)) print lines[j]
+                }
+            }
+        }
+    }
+}
+' "$file"

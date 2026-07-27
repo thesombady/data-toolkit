@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage(){ cat <<'TXT'
+usage: colfilter [options] EXPR [FILE]
+Keep data rows for which the AWK expression is true.
+
+Options:
+  -s, --sep SEP    ws | tab | comma | STRING
+  -H, --header     preserve the first data row unchanged
+  -h, --help
+TXT
+}
+
+sep=ws; header=0
+
+while (($#)); do
+  case $1 in
+    -s|--sep) sep=${2:?missing separator}; shift 2;;
+    -H|--header) header=1; shift;;
+    -h|--help) usage; exit;;
+    --) shift; break;;
+    -*) echo "colfilter: unknown option: $1" >&2; exit 2;;
+    *) break;;
+  esac
+done
+
+(($#>=1 && $#<=2)) || { usage >&2; exit 2; }
+
+expr=$1; file=${2:--}
+
+case $sep in
+  ws) fs='[[:space:]]+'; ofs=' ';;
+  tab) fs=$'\t'; ofs=$'\t';;
+  comma) fs=,; ofs=,;;
+  *) fs=$sep; ofs=$sep;;
+esac
+
+lib=$(cd -- "$(dirname -- "$0")" && pwd)/lib/expr.awk
+
+awk -v FS="$fs" -v OFS="$ofs" -v header="$header" -f "$lib" -f <(cat <<AWK
+/^[[:space:]]*#/ || NF==0 { print; next }
+header && !data_seen { data_seen=1; print; next }
+{ data_seen=1 }
+($expr) { print }
+AWK
+) "$file"

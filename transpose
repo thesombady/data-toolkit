@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: transpose [options] [FILE]
+
+Options:
+  -s, --sep STR    ws | tab | comma | STRING
+  -h, --help       show this help
+EOF
+}
+
+sep='ws'
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -s|--sep) sep="${2:?missing separator}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    -*) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+
+file="${1:-/dev/stdin}"
+
+case "$sep" in
+  ws)    fs='[[:space:]]+'; ofs=' ' ;;
+  tab)   fs=$'\t'; ofs=$'\t' ;;
+  comma) fs=','; ofs=',' ;;
+  *)     fs="$sep"; ofs="$sep" ;;
+esac
+
+awk -v FS="$fs" -v OFS="$ofs" '
+/^[[:space:]]*#/ || NF == 0 { next }
+{
+  if (!rows) ncols = NF
+  else if (NF != ncols) { print "transpose: ragged row " (rows+1) > "/dev/stderr"; exit 3 }
+  rows++
+  if (NF > max_nf) max_nf = NF
+  for (i = 1; i <= NF; i++) {
+    a[rows,i] = $i
+  }
+}
+END {
+  for (i = 1; i <= max_nf; i++) {
+    out = a[1,i]
+    for (j = 2; j <= rows; j++) {
+      out = out OFS a[j,i]
+    }
+    print out
+  }
+}
+' "$file"

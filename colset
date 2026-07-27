@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage(){ cat <<'TXT'
+usage: colset [options] COL EXPR [FILE]
+Replace column COL with the value of an AWK expression.
+
+Options:
+  -s, --sep SEP    ws | tab | comma | STRING
+  -H, --header     preserve the first data row unchanged
+  -h, --help
+TXT
+}
+
+sep=ws; header=0
+
+while (($#)); do
+  case $1 in
+    -s|--sep) sep=${2:?missing separator}; shift 2;;
+    -H|--header) header=1; shift;;
+    -h|--help) usage; exit;;
+    --) shift; break;;
+    -*) echo "colset: unknown option: $1" >&2; exit 2;;
+    *) break;;
+  esac
+done
+
+(($#>=2 && $#<=3)) || { usage >&2; exit 2; }
+
+col=$1; expr=$2; file=${3:--}
+
+[[ $col =~ ^[1-9][0-9]*$ ]] \
+  || { echo "colset: COL must be positive" >&2; exit 2; }
+
+case $sep in
+  ws) fs='[[:space:]]+'; ofs=' ';;
+  tab) fs=$'\t'; ofs=$'\t';;
+  comma) fs=,; ofs=,;;
+  *) fs=$sep; ofs=$sep;;
+esac
+
+lib=$(cd -- "$(dirname -- "$0")" && pwd)/lib/expr.awk
+
+awk -v FS="$fs" -v OFS="$ofs" -v header="$header" -v col="$col" -f "$lib" -f <(cat <<AWK
+/^[[:space:]]*#/ || NF==0 { print; next }
+header && !data_seen { data_seen=1; print; next }
+{
+  data_seen=1
+  if (col > NF) { print "colset: column " col " exceeds NF=" NF " at data row " ++drow > "/dev/stderr"; exit 3 }
+  drow++
+  \$col = ($expr)
+  print
+}
+AWK
+) "$file"

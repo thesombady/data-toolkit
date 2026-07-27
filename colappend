@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+usage(){ cat <<'TXT'
+usage: colappend [options] EXPR [FILE]
+Append one calculated column to each data row.
+
+Options:
+  -s, --sep SEP    ws | tab | comma | STRING
+  -H, --header     preserve header and append --name (default: value)
+  -n, --name NAME  appended header name
+  -h, --help
+TXT
+}
+
+sep=ws; header=0; name=value
+
+while (($#)); do
+  case $1 in
+    -s|--sep) sep=${2:?missing separator}; shift 2;;
+    -H|--header) header=1; shift;;
+    -n|--name) name=${2:?missing name}; shift 2;;
+    -h|--help) usage; exit;;
+    --) shift; break;;
+    -*) echo "colappend: unknown option: $1" >&2; exit 2;;
+    *) break;;
+  esac
+done
+
+(($#>=1 && $#<=2)) || { usage >&2; exit 2; }
+
+expr=$1; file=${2:--}
+
+case $sep in
+  ws) fs='[[:space:]]+'; ofs=' ';;
+  tab) fs=$'\t'; ofs=$'\t';;
+  comma) fs=,; ofs=,;;
+  *) fs=$sep; ofs=$sep;;
+esac
+
+lib=$(cd -- "$(dirname -- "$0")" && pwd)/lib/expr.awk
+
+awk -v FS="$fs" -v OFS="$ofs" -v header="$header" -v name="$name" -f "$lib" -f <(cat <<AWK
+/^[[:space:]]*#/ || NF==0 { print; next }
+header && !data_seen { data_seen=1; print \$0, name; next }
+{ data_seen=1; print \$0, ($expr) }
+AWK
+) "$file"

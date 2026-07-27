@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: colselect [options] SPEC [SPEC ...] [FILE]
+
+SPEC can be a single selector or a comma-separated list:
+
+  3        single column
+  1,5      separate columns
+  1,3-5    a column followed by a range
+  2-5      range
+  END      last column
+  2-END    range to last column
+  END-2    reversed range
+
+Examples:
+
+  colselect 1 3 5 data.dat
+  colselect 1,3,5 data.dat
+  colselect 1,3-5 data.dat
+  colselect 1 2-4 END data.dat
+  colselect 1 2-END data.dat
+  somecmd | colselect 1 END
+
+Options:
+
+  -s, --sep STR       ws | tab | comma | STRING
+  -H, --skip-header   skip the first nonblank, noncomment row
+  -k, --keep-header   accepted for compatibility; this is now the default
+  -h, --help          show this help
+EOF
+}
+
+sep='ws'
+skip_header=0
+
+while (($# > 0)); do
+  case "$1" in
+    -s|--sep)
+      (($# >= 2)) || {
+        echo 'colselect: missing separator' >&2
+        exit 1
+      }
+      sep=$2
+      shift 2
+      ;;
+
+    -H|--skip-header)
+      skip_header=1
+      shift
+      ;;
+
+    -k|--keep-header)
+      skip_header=0
+      shift
+      ;;
+
+    -h|--help)
+      usage
+      exit 0
+      ;;
+
+    --)
+      shift
+      break
+      ;;
+
+    -*)
+      echo "colselect: unknown option: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+
+    *)
+      break
+      ;;
+  esac
+done
+
+(($# >= 1)) || {
+  usage >&2
+  exit 1
+}
+
+is_spec() {
+  [[ $1 =~ ^([0-9]+|END|([0-9]+|END)-([0-9]+|END))$ ]]
+}
+
+is_spec_list() {
+  local list=$1 item
+  local -a items
+
+  [[ $list != ,* && $list != *, && $list != *,,* ]] || return 1
+  IFS=',' read -r -a items <<< "$list"
+  ((${#items[@]} > 0)) || return 1
+
+  for item in "${items[@]}"; do
+    [[ -n $item ]] && is_spec "$item" || return 1
+  done
+}
+
+args=("$@")
+file=/dev/stdin
+
+last_index=$((${#args[@]} - 1))
+last=${args[$last_index]}
+
+# Anything that is not a valid column-specification list is interpreted as FILE.
+if ! is_spec_list "$last"; then
+  file=$last
+  unset 'args[last_index]'
+  args=("${args[@]}")
+
+  [[ -r $file ]] || {
+    echo "colselect: cannot read file: $file" >&2
+    exit 1
+  }
+fi
+
+((${#args[@]} > 0)) || {
+  echo 'colselect: missing column specification' >&2
+  exit 1
+}
+
+flat_specs=()
+for spec_list in "${args[@]}"; do
+  is_spec_list "$spec_list" || {
+    echo "colselect: invalid column specification: $spec_list" >&2
+    exit 1
+  }
+
+  IFS=',' read -r -a split_specs <<< "$spec_list"
+  flat_specs+=("${split_specs[@]}")
+done
+
+specs_csv=$(IFS=,; printf '%s' "${flat_specs[*]}")
+
+case "$sep" in
+  ws)
+    fs='[[:space:]]+'
+    ofs=' '
+    whitespace_mode=1
+    ;;
+
+  tab)
+    fs=$'\t'
+    ofs=$'\t'
+    whitespace_mode=0
+    ;;
+
+  comma)
+    fs=','
+    ofs=','
+    whitespace_mode=0
+    ;;
+
+  *)
+    fs=$sep
+    ofs=$sep
+    whitespace_mode=0
+    ;;
+esac
+
+awk \
+  -v FS="$fs" \
+  -v OFS="$ofs" \
+  -v specs="$specs_csv" \
+  -v skip_header="$skip_header" \
+  -v whitespace_mode="$whitespace_mode" '
+function resolve(token, field_count) {
+    return token == "END" ? field_count : token + 0
+}
+
+function append(value) {
+    output = output == "" ? value : output OFS value
+}
+
+function emit_selected(    count, i, item, endpoints,
+                          first, last, column, step) {
+    count = split(specs, requested, ",")
+    output = ""
+
+    for (i = 1; i <= count; i++) {
+        item = requested[i]
+
+        if (index(item, "-") != 0) {
+            split(item, endpoints, "-")
+
+            first = resolve(endpoints[1], NF)
+            last  = resolve(endpoints[2], NF)
+            step  = first <= last ? 1 : -1
+
+            for (column = first;
+                 column != last + step;
+                 column += step) {
+                if (column >= 1 && column <= NF)
+                    append($(column))
+            }
+        } else {
+            column = resolve(item, NF)
+
+            if (column >= 1 && column <= NF)
+                append($(column))
+        }
+    }
+
+    print output
+}
+
+{
+    # Normalize leading whitespace before splitting when an explicit
+    # whitespace regular expression is used.
+    if (whitespace_mode)
+        sub(/^[[:space:]]+/, "")
+}
+
+# Blank and comment lines are ignored so downstream line-wise joins remain
+# aligned by data record rather than by physical formatting line.
+NF == 0 || $0 ~ /^[[:space:]]*#/ {
+    next
+}
+
+skip_header && !header_seen {
+    header_seen = 1
+    next
+}
+
+{
+    header_seen = 1
+    emit_selected()
+}
+' "$file"

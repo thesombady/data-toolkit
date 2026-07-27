@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#  usage: end [file]
+
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: end [option] [file]
+
+Examples:
+  end filepath.dat
+  somecmd | end
+
+Options:
+  -h, --help       show this help
+  --lines          The number of lines to extract
+EOF
+}
+
+LINES=1
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --lines)
+    shift
+    LINES="$1"
+    shift
+    ;;
+    --) shift; break ;;
+    -*) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+
+file="${1:-/dev/stdin}"
+
+tail --lines "$LINES" "$@"

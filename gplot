@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: gplot [options] [FILE]
+
+Examples:
+  gplot --sep tab fourier.tab
+  gplot --columns 1,2 matrix.dat
+  gplot --columns 1,2,3 matrix.dat
+  colselect 1 2 3 matrix.tab | gplot --title "Automatic surface"
+
+Options:
+  -s, --sep STR        ws | tab | comma | STRING
+  --logx               Set logscale on x axis
+  --logy               Set logscale on y axis
+  --loglog             Set logscale on both axes
+  --scatter            Plot points instead of lines
+  --echo               Instead of launching gnuplot, echo to stdout
+  -c, --columns STR    plot specific columns, e.g. 1,2 or 1,2,3
+  -t, --title STR      title of the plot
+  -h, --help           show this help
+EOF
+}
+
+quote_gp_dq() {
+  printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+sep='ws'
+title=''
+columns=''
+logx=0
+logy=0
+scatter=0
+echo_=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -s|--sep) sep="${2:?missing separator}"; shift 2 ;;
+    --logx) logx=1; shift ;;
+    --logy) logy=1; shift ;;
+    --loglog) logx=1; logy=1; shift ;;
+    --scatter) scatter=1; shift ;;
+    --echo) echo_=1; shift ;;
+    -t|--title) title="${2:?missing title}"; shift 2 ;;
+    -c|--columns) columns="${2:?missing columns}"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; break ;;
+    -*) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+
+if [[ $# -gt 1 ]]; then
+  echo "too many arguments" >&2
+  usage >&2
+  exit 1
+fi
+
+tmp_input=''
+trap '[[ -n "$tmp_input" ]] && rm -f "$tmp_input"' EXIT
+
+if [[ $# -eq 1 ]]; then
+  if [[ $1 == - ]]; then
+    tmp_input=$(mktemp)
+    cat > "$tmp_input"
+    file="$tmp_input"
+  else
+    file="$1"
+  fi;
+elif [[ ! -t 0 ]]; then
+  tmp_input=$(mktemp)
+  cat > "$tmp_input"
+  file="$tmp_input"
+else
+  usage >&2
+  exit 1
+fi
+
+if [[ ! -r "$file" ]]; then
+  echo "gplot: cannot read file: $file" >&2
+  exit 1
+fi
+
+ncols=$(shape --sep "$sep" --only-columns "$file")
+
+if [[ -n "$columns" ]]; then
+  using=$(printf '%s' "$columns" | tr ',' ':')
+  nsel=$(printf '%s' "$columns" | awk -F',' '{print NF}')
+
+  case "$nsel" in
+    2) mode='plot' ;;
+    3) mode='splot' ;;
+    *)
+      echo "gplot: --columns must specify 2 or 3 columns" >&2
+      exit 1
+      ;;
+  esac
+else
+  case "$ncols" in
+    1)
+      using='0:1'
+      mode='plot'
+      ;;
+    2)
+      using='1:2'
+      mode='plot'
+      ;;
+    3)
+      using='1:2:3'
+      mode='splot'
+      ;;
+    *)
+      using='1:2'
+      mode='plot'
+      ;;
+  esac
+fi
+
+sep_cmd=''
+case "$sep" in
+  ws)    sep_cmd='' ;;
+  tab)   sep_cmd='set datafile separator "\t";' ;;
+  comma) sep_cmd='set datafile separator ",";' ;;
+  *)     sep_cmd="set datafile separator \"$(quote_gp_dq "$sep")\";" ;;
+esac
+
+style=' with lines'
+if [[ "$scatter" -eq 1 ]]; then
+  style=' with points'
+fi
+
+qfile=$(quote_gp_dq "$file")
+qtitle=$(quote_gp_dq "$title")
+
+term_cmd="set terminal x11 persist;"
+
+tmp_gp=$(mktemp)
+
+trap '[[ -n "$tmp_input" ]] && rm -f "$tmp_input"; [[ -n "$tmp_gp" ]] && rm -f "$tmp_gp"' EXIT
+
+case "$mode" in
+  plot)
+    cat > "$tmp_gp" <<EOF
+$term_cmd
+set title "$qtitle"
+$sep_cmd
+if ($logx==1) set logscale x
+if ($logy==1) set logscale y
+set key off
+plot "$qfile" using ${using}${style}
+pause mouse close
+EOF
+    ;;
+  splot)
+    cat > "$tmp_gp" <<EOF
+$term_cmd
+set title "$qtitle"
+$sep_cmd
+if ($logx==1) set logscale x
+if ($logy==1) set logscale y
+set key off
+set pm3d map
+splot "$qfile" using ${using}${style}
+pause mouse close
+EOF
+    ;;
+esac
+
+if [[ "$echo_" -eq 1 ]]; then
+  cat "$tmp_gp"
+else
+  gnuplot --persist "$tmp_gp"
+fi

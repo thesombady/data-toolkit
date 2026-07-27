@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#  usage: first [file]
+
+head --lines 1 "$@"

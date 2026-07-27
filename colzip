@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+usage(){ cat <<'TXT'
+usage: colzip [options] FILE1 FILE2
+Zip corresponding physical lines. One input may be '-' for stdin.
+Different line counts are an error unless --pad is supplied.
+
+Options:
+  -s, --sep SEP    ws | tab | comma | STRING
+  -p, --pad TEXT   pad the missing side instead of failing
+  -h, --help
+TXT
+}
+
+sep=ws; pad_set=0; pad=''
+
+while (($#)); do
+  case $1 in
+    -s|--sep) sep=${2:?missing separator}; shift 2;;
+    -p|--pad) pad=${2-}; pad_set=1; shift 2;;
+    -h|--help) usage; exit;;
+    --) shift; break;;
+    -*) echo "colzip: unknown option: $1" >&2; exit 2;;
+    *) break;;
+  esac
+done
+
+(($#==2)) || { usage >&2; exit 2; }
+
+left=$1; right=$2
+
+[[ $left != - || $right != - ]] \
+  || { echo 'colzip: both inputs cannot be stdin' >&2; exit 2; }
+
+case $sep in
+  ws) delim=' ';;
+  tab) delim=$'\t';;
+  comma) delim=,;;
+  *) delim=$sep;;
+esac
+
+for f in "$left" "$right"; do
+  [[ $f == - || -r $f ]] \
+    || { echo "colzip: cannot read $f" >&2; exit 2; }
+done
+
+# awk needs a named right-hand file; materialize stdin only when necessary.
+tmp=''; trap '[[ -z ${tmp:-} ]] || rm -f "$tmp"' EXIT
+if [[ $right == - ]]; then tmp=$(mktemp); cat >"$tmp"; right=$tmp; fi
+if [[ $left == - ]]; then left=/dev/stdin; fi
+awk -v rhs="$right" -v d="$delim" -v pad="$pad" -v pad_set="$pad_set" '
+{
+  r=(getline other < rhs)
+  if (r>0) print $0 d other
+  else if (pad_set) print $0 d pad
+  else { print "colzip: right input ended before left at line " NR > "/dev/stderr"; exit 3 }
+}
+END {
+  if (failed) exit 3
+  r=(getline other < rhs)
+  if (r>0) {
+    if (!pad_set) { print "colzip: left input ended before right" > "/dev/stderr"; exit 3 }
+    print pad d other
+    while ((getline other < rhs)>0) print pad d other
+  }
+  close(rhs)
+}
+' "$left"

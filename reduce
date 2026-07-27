@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage(){ cat <<'TXT'
+usage: reduce [options] OP [FILE]
+Reduce each column independently.
+OP: sum mean min max count prod first last var std svar sstd rms
+
+Options:
+  -s, --sep SEP    ws | tab | comma | STRING
+  -H, --header     skip first data row
+  -h, --help
+TXT
+}
+
+sep=ws; header=0
+
+while (($#)); do
+  case $1 in
+    -s|--sep) sep=${2:?missing separator}; shift 2;;
+    -H|--header) header=1; shift;;
+    -h|--help) usage; exit;;
+    --) shift; break;;
+    -*) echo "reduce: unknown option: $1" >&2; exit 2;;
+    *) break;;
+ esac;
+done
+
+(($#>=1 && $#<=2)) || { usage >&2; exit 2; }; op=$1; file=${2:--}
+
+case $sep in
+  ws) fs='[[:space:]]+'; ofs=' ';;
+  tab) fs=$'\t'; ofs=$'\t';;
+  comma) fs=,; ofs=,;;
+  *) fs=$sep; ofs=$sep;;
+esac
+
+awk -v FS="$fs" -v OFS="$ofs" -v op="$op" -v header="$header" '
+function numeric(s){ return s ~ /^[[:space:]]*[+-]?(([0-9]+([.][0-9]*)?)|([.][0-9]+))([eEdD][+-]?[0-9]+)?[[:space:]]*$/ }
+/^[[:space:]]*#/ || NF==0 { next }
+header && !seen { seen=1; next }
+{
+ seen=1
+ if (!init) { ncols=NF; for(i=1;i<=NF;i++){min[i]=max[i]=first[i]=$i+0; prod[i]=1}; init=1 }
+ if (NF!=ncols) { print "reduce: ragged row " (n+1) ": expected " ncols ", got " NF > "/dev/stderr"; exit 3 }
+ n++
+ for(i=1;i<=NF;i++){
+   x=$i; gsub(/[dD]/,"e",x)
+   if(!numeric(x)){ print "reduce: nonnumeric value at row " n ", column " i ": " $i > "/dev/stderr"; exit 3 }
+   x+=0; sum[i]+=x; sumsq[i]+=x*x; prod[i]*=x; if(x<min[i])min[i]=x; if(x>max[i])max[i]=x; last[i]=x
+ }
+}
+END {
+ if(!init) exit 1
+ for(i=1;i<=ncols;i++){
+   mean=sum[i]/n; var=sumsq[i]/n-mean*mean; if(var<0 && var>-1e-14)var=0
+   svar=n>1 ? (sumsq[i]-n*mean*mean)/(n-1) : 0
+   if(op=="sum") out=sum[i]; else if(op=="mean")out=mean; else if(op=="min")out=min[i]; else if(op=="max")out=max[i]
+   else if(op=="count")out=n; else if(op=="prod")out=prod[i]; else if(op=="first")out=first[i]; else if(op=="last")out=last[i]
+   else if(op=="var")out=var; else if(op=="std")out=sqrt(var); else if(op=="svar")out=svar; else if(op=="sstd")out=sqrt(svar); else if(op=="rms")out=sqrt(sumsq[i]/n)
+   else { print "reduce: unknown operation: " op > "/dev/stderr"; exit 2 }
+   printf "%s%s",out,(i<ncols?OFS:ORS)
+ }
+}' "$file"

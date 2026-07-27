@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage(){ cat <<'TXT'
+usage: shape [options] [FILE]
+Report data rows and maximum columns; blank and comment lines are ignored.
+
+Options:
+  -c, --only-columns
+  -r, --only-rows
+  -s, --sep SEP      ws | tab | comma | STRING
+  -l, --long
+  -h, --help
+TXT
+}
+
+sep=ws; long=0; onlyc=0; onlyr=0
+while (($#)); do
+  case $1 in
+    -c|--only-columns) onlyc=1; shift;;
+    -r|--only-rows) onlyr=1; shift;;
+    -s|--sep) sep=${2:?missing separator}; shift 2;;
+    -l|--long) long=1; shift;;
+    -h|--help) usage; exit;;
+    --) shift; break;;
+    -*) echo "shape: unknown option: $1" >&2; exit 2;;
+    *) break;;
+  esac
+done
+
+(($#<=1)) || { usage >&2; exit 2; }; file=${1:--}
+
+((onlyc+onlyr<=1)) \
+  || { echo 'shape: choose only one of --only-columns/--only-rows' >&2; exit 2; }
+case $sep in
+  ws) fs='[[:space:]]+';;
+  tab) fs=$'\t';;
+  comma) fs=,;;
+  *) fs=$sep;;
+esac
+
+awk -v FS="$fs" -v long="$long" -v onlyc="$onlyc" -v onlyr="$onlyr" '
+/^[[:space:]]*#/ || NF==0 { next }
+{ rows++; if (NF>cols) cols=NF }
+END {
+ if (onlyc) print long ? "Columns: " cols : cols
+ else if (onlyr) print long ? "Rows: " rows : rows
+ else print long ? "Rows: " rows " Columns: " cols : rows OFS cols
+}' "$file"

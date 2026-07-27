@@ -12,3 +12,4 @@ function deg2rad(x)   { return x*pi/180 }
 function step(x)      { return x < 0 ? 0 : 1 }
 function clip(x,a,b)  { return x < a ? a : (x > b ? b : x) }
 function sign(x)      { return (x > 0) - (x < 0) }
+function log10(x)     { return log(x) / log(10) }

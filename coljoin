@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage(){ cat <<'TXT'
-usage: colzip [options] FILE1 FILE2
+usage: colzip/coljoin [options] FILE1 FILE2
 Zip corresponding physical lines. One input may be '-' for stdin.
 Different line counts are an error unless --pad is supplied.
 
